@@ -48,6 +48,7 @@ export const receipts = mysqlTable("receipts", {
   imageUrl: text("imageUrl").notNull(), // S3画像URL
   imageKey: varchar("imageKey", { length: 500 }).notNull(), // S3キー
   fileName: varchar("fileName", { length: 255 }), // 元ファイル名
+  imageHash: varchar("imageHash", { length: 64 }), // 画像ハッシュ（重複検出用）
   
   // OCR抽出データ
   ocrDate: timestamp("ocrDate"), // 領収書日付

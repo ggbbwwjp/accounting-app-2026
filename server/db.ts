@@ -159,6 +159,21 @@ export async function getReceiptById(id: number) {
   return result.length > 0 ? result[0] : undefined;
 }
 
+export async function findReceiptByHash(userId: number, imageHash: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  
+  const { and } = await import('drizzle-orm');
+  
+  const result = await db.select().from(receipts)
+    .where(and(
+      eq(receipts.userId, userId),
+      eq(receipts.imageHash, imageHash)
+    ))
+    .limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
 export async function updateReceipt(id: number, updates: Partial<InsertReceipt>) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");

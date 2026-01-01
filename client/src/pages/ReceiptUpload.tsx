@@ -2,7 +2,7 @@ import { useState, useRef } from "react";
 import { trpc } from "@/lib/trpc";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Upload, FileImage, Loader2, CheckCircle2, X, AlertCircle } from "lucide-react";
+import { Upload, FileImage, Loader2, CheckCircle2, X, AlertCircle, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { useLocation } from "wouter";
 import { Progress } from "@/components/ui/progress";
@@ -10,10 +10,12 @@ import { Progress } from "@/components/ui/progress";
 interface UploadFile {
   file: File;
   previewUrl: string;
-  status: "pending" | "uploading" | "success" | "error";
+  status: "pending" | "uploading" | "success" | "error" | "duplicate";
   progress: number;
   error?: string;
   receiptId?: number;
+  isDuplicate?: boolean;
+  duplicateReceipt?: any;
 }
 
 export default function ReceiptUpload() {
@@ -120,17 +122,33 @@ export default function ReceiptUpload() {
           mimeType: fileItem.file.type,
         });
 
-        // Update status to success
-        setSelectedFiles((prev) => {
-          const updated = [...prev];
-          updated[i] = {
-            ...updated[i],
-            status: "success",
-            progress: 100,
-            receiptId: result.receiptId,
-          };
-          return updated;
-        });
+        // Check for duplicate
+        if (result.isDuplicate) {
+          setSelectedFiles((prev) => {
+            const updated = [...prev];
+            updated[i] = {
+              ...updated[i],
+              status: "duplicate",
+              progress: 0,
+              isDuplicate: true,
+              duplicateReceipt: result.duplicateReceipt,
+              error: result.error || "この領収書はすでにアップロードされています",
+            };
+            return updated;
+          });
+        } else {
+          // Update status to success
+          setSelectedFiles((prev) => {
+            const updated = [...prev];
+            updated[i] = {
+              ...updated[i],
+              status: "success",
+              progress: 100,
+              receiptId: result.receiptId,
+            };
+            return updated;
+          });
+        }
       } catch (error: any) {
         // Update status to error
         setSelectedFiles((prev) => {
@@ -151,10 +169,15 @@ export default function ReceiptUpload() {
     // Check results
     const successCount = selectedFiles.filter((f) => f.status === "success").length;
     const errorCount = selectedFiles.filter((f) => f.status === "error").length;
+    const duplicateCount = selectedFiles.filter((f) => f.status === "duplicate").length;
 
     if (successCount > 0) {
+      const messages = [];
+      if (errorCount > 0) messages.push(`${errorCount}件が失敗`);
+      if (duplicateCount > 0) messages.push(`${duplicateCount}件が重複`);
+      
       toast.success(`${successCount}件の領収書をアップロードしました`, {
-        description: errorCount > 0 ? `${errorCount}件が失敗しました` : "OCR処理が完了しました",
+        description: messages.length > 0 ? messages.join("、") : "OCR処理が完了しました",
       });
 
       // 確認画面に遷移
@@ -184,6 +207,7 @@ export default function ReceiptUpload() {
   const pendingCount = selectedFiles.filter((f) => f.status === "pending").length;
   const successCount = selectedFiles.filter((f) => f.status === "success").length;
   const errorCount = selectedFiles.filter((f) => f.status === "error").length;
+  const duplicateCount = selectedFiles.filter((f) => f.status === "duplicate").length;
 
   return (
     <div className="max-w-6xl mx-auto space-y-8">
@@ -238,9 +262,11 @@ export default function ReceiptUpload() {
                 <h3 className="font-semibold">
                   選択済みファイル ({selectedFiles.length}件)
                 </h3>
-                {successCount > 0 && (
+                {(successCount > 0 || errorCount > 0 || duplicateCount > 0) && (
                   <span className="text-sm text-muted-foreground">
-                    成功: {successCount}件 {errorCount > 0 && `/ 失敗: ${errorCount}件`}
+                    {successCount > 0 && `成功: ${successCount}件`}
+                    {errorCount > 0 && ` / 失敗: ${errorCount}件`}
+                    {duplicateCount > 0 && ` / 重複: ${duplicateCount}件`}
                   </span>
                 )}
               </div>
@@ -279,6 +305,11 @@ export default function ReceiptUpload() {
                           <AlertCircle className="h-5 w-5" />
                         </div>
                       )}
+                      {fileItem.status === "duplicate" && (
+                        <div className="absolute top-2 right-2 bg-yellow-500 text-white rounded-full p-1">
+                          <AlertTriangle className="h-5 w-5" />
+                        </div>
+                      )}
                     </div>
                     <CardContent className="p-3 space-y-2">
                       <p className="text-sm font-medium truncate" title={fileItem.file.name}>
@@ -301,6 +332,13 @@ export default function ReceiptUpload() {
                       
                       {fileItem.status === "error" && (
                         <p className="text-xs text-destructive">{fileItem.error}</p>
+                      )}
+                      
+                      {fileItem.status === "duplicate" && (
+                        <div className="space-y-1">
+                          <p className="text-xs text-yellow-600 font-medium">重複検出</p>
+                          <p className="text-xs text-muted-foreground">{fileItem.error}</p>
+                        </div>
                       )}
                     </CardContent>
                   </Card>

@@ -1,0 +1,1 @@
+ALTER TABLE `receipts` ADD `imageHash` varchar(64);

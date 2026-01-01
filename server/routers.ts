@@ -100,6 +100,24 @@ export const appRouter = router({
       .mutation(async ({ ctx, input }) => {
         // Upload to S3
         const fileBuffer = Buffer.from(input.fileData, 'base64');
+        
+        // Calculate image hash for duplicate detection
+        const crypto = await import('crypto');
+        const imageHash = crypto.createHash('sha256').update(fileBuffer).digest('hex');
+        
+        // Check for duplicates
+        const existingReceipt = await db.findReceiptByHash(ctx.user.id, imageHash);
+        if (existingReceipt) {
+          console.log("[Receipt] Duplicate detected:", imageHash);
+          return {
+            success: false,
+            receiptId: existingReceipt.id,
+            isDuplicate: true,
+            duplicateReceipt: existingReceipt,
+            error: "この領収書はすでにアップロードされています"
+          };
+        }
+        
         const fileKey = `receipts/${ctx.user.id}/${nanoid()}-${input.fileName}`;
         const { url } = await storagePut(fileKey, fileBuffer, input.mimeType);
 
@@ -109,6 +127,7 @@ export const appRouter = router({
           imageUrl: url,
           imageKey: fileKey,
           fileName: input.fileName,
+          imageHash: imageHash,
           status: "pending",
         });
 
