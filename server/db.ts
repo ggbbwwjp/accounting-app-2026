@@ -1,11 +1,10 @@
-import { eq } from "drizzle-orm";
+import { eq, and, gte, lte, desc, asc, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users } from "../drizzle/schema";
+import { InsertUser, users, accountCategories, InsertAccountCategory, receipts, InsertReceipt, journalEntries, InsertJournalEntry } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
 
-// Lazily create the drizzle instance so local tooling can run without a DB.
 export async function getDb() {
   if (!_db && process.env.DATABASE_URL) {
     try {
@@ -89,4 +88,181 @@ export async function getUserByOpenId(openId: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
-// TODO: add feature queries here as your schema grows.
+// ========== Account Categories ==========
+
+export async function createAccountCategory(category: InsertAccountCategory) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  
+  const result = await db.insert(accountCategories).values(category);
+  return result;
+}
+
+export async function getAccountCategoriesByUser(userId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  
+  return await db.select().from(accountCategories).where(eq(accountCategories.userId, userId)).orderBy(asc(accountCategories.code));
+}
+
+export async function getAllAccountCategories() {
+  const db = await getDb();
+  if (!db) return [];
+  
+  return await db.select().from(accountCategories).orderBy(asc(accountCategories.code));
+}
+
+export async function updateAccountCategory(id: number, updates: Partial<InsertAccountCategory>) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  
+  return await db.update(accountCategories).set(updates).where(eq(accountCategories.id, id));
+}
+
+export async function deleteAccountCategory(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  
+  return await db.delete(accountCategories).where(eq(accountCategories.id, id));
+}
+
+export async function getAccountCategoryById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  
+  const result = await db.select().from(accountCategories).where(eq(accountCategories.id, id)).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+// ========== Receipts ==========
+
+export async function createReceipt(receipt: InsertReceipt) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  
+  const result = await db.insert(receipts).values(receipt);
+  return result;
+}
+
+export async function getReceiptsByUser(userId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  
+  return await db.select().from(receipts).where(eq(receipts.userId, userId)).orderBy(desc(receipts.createdAt));
+}
+
+export async function getReceiptById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  
+  const result = await db.select().from(receipts).where(eq(receipts.id, id)).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+export async function updateReceipt(id: number, updates: Partial<InsertReceipt>) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  
+  return await db.update(receipts).set(updates).where(eq(receipts.id, id));
+}
+
+export async function deleteReceipt(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  
+  return await db.delete(receipts).where(eq(receipts.id, id));
+}
+
+export async function getPendingReceiptsByUser(userId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  
+  return await db.select().from(receipts)
+    .where(and(eq(receipts.userId, userId), eq(receipts.status, "pending")))
+    .orderBy(desc(receipts.createdAt));
+}
+
+export async function getPendingReceiptsCount(userId: number) {
+  const db = await getDb();
+  if (!db) return 0;
+  
+  const result = await db.select({ count: sql<number>`count(*)` })
+    .from(receipts)
+    .where(and(eq(receipts.userId, userId), eq(receipts.status, "pending")));
+  
+  return result[0]?.count ?? 0;
+}
+
+// ========== Journal Entries ==========
+
+export async function createJournalEntry(entry: InsertJournalEntry) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  
+  const result = await db.insert(journalEntries).values(entry);
+  return result;
+}
+
+export async function getJournalEntriesByUser(userId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  
+  return await db.select().from(journalEntries).where(eq(journalEntries.userId, userId)).orderBy(desc(journalEntries.entryDate));
+}
+
+export async function getJournalEntryById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  
+  const result = await db.select().from(journalEntries).where(eq(journalEntries.id, id)).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+export async function updateJournalEntry(id: number, updates: Partial<InsertJournalEntry>) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  
+  return await db.update(journalEntries).set(updates).where(eq(journalEntries.id, id));
+}
+
+export async function deleteJournalEntry(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  
+  return await db.delete(journalEntries).where(eq(journalEntries.id, id));
+}
+
+export async function getJournalEntriesByDateRange(userId: number, startDate: Date, endDate: Date) {
+  const db = await getDb();
+  if (!db) return [];
+  
+  return await db.select().from(journalEntries)
+    .where(and(
+      eq(journalEntries.userId, userId),
+      gte(journalEntries.entryDate, startDate),
+      lte(journalEntries.entryDate, endDate)
+    ))
+    .orderBy(desc(journalEntries.entryDate));
+}
+
+export async function getJournalEntriesByFiscalYear(userId: number, fiscalYear: number) {
+  const db = await getDb();
+  if (!db) return [];
+  
+  return await db.select().from(journalEntries)
+    .where(and(
+      eq(journalEntries.userId, userId),
+      eq(journalEntries.fiscalYear, fiscalYear)
+    ))
+    .orderBy(desc(journalEntries.entryDate));
+}
+
+export async function getRecentJournalEntries(userId: number, limit: number = 10) {
+  const db = await getDb();
+  if (!db) return [];
+  
+  return await db.select().from(journalEntries)
+    .where(eq(journalEntries.userId, userId))
+    .orderBy(desc(journalEntries.entryDate))
+    .limit(limit);
+}

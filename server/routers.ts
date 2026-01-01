@@ -1,10 +1,14 @@
 import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
-import { publicProcedure, router } from "./_core/trpc";
+import { publicProcedure, protectedProcedure, router } from "./_core/trpc";
+import { z } from "zod";
+import * as db from "./db";
+import { storagePut } from "./storage";
+import { invokeLLM } from "./_core/llm";
+import { nanoid } from "nanoid";
 
 export const appRouter = router({
-    // if you need to use socket.io, read and register route in server/_core/index.ts, all api should start with '/api/' so that the gateway can route correctly
   system: systemRouter,
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
@@ -17,12 +21,375 @@ export const appRouter = router({
     }),
   }),
 
-  // TODO: add feature routers here, e.g.
-  // todo: router({
-  //   list: protectedProcedure.query(({ ctx }) =>
-  //     db.getUserTodos(ctx.user.id)
-  //   ),
-  // }),
+  // ========== Account Categories Router ==========
+  accountCategories: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      return await db.getAccountCategoriesByUser(ctx.user.id);
+    }),
+
+    listAll: protectedProcedure.query(async () => {
+      return await db.getAllAccountCategories();
+    }),
+
+    create: protectedProcedure
+      .input(z.object({
+        code: z.string(),
+        name: z.string(),
+        type: z.enum(["asset", "liability", "equity", "revenue", "expense"]),
+        subType: z.string().optional(),
+        isDebitNormal: z.boolean().default(true),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        await db.createAccountCategory({
+          ...input,
+          userId: ctx.user.id,
+          isSystem: false,
+        });
+        return { success: true };
+      }),
+
+    update: protectedProcedure
+      .input(z.object({
+        id: z.number(),
+        code: z.string().optional(),
+        name: z.string().optional(),
+        type: z.enum(["asset", "liability", "equity", "revenue", "expense"]).optional(),
+        subType: z.string().optional(),
+        isDebitNormal: z.boolean().optional(),
+      }))
+      .mutation(async ({ input }) => {
+        const { id, ...updates } = input;
+        await db.updateAccountCategory(id, updates);
+        return { success: true };
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ input }) => {
+        await db.deleteAccountCategory(input.id);
+        return { success: true };
+      }),
+  }),
+
+  // ========== Receipts Router ==========
+  receipts: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      return await db.getReceiptsByUser(ctx.user.id);
+    }),
+
+    listPending: protectedProcedure.query(async ({ ctx }) => {
+      return await db.getPendingReceiptsByUser(ctx.user.id);
+    }),
+
+    pendingCount: protectedProcedure.query(async ({ ctx }) => {
+      return await db.getPendingReceiptsCount(ctx.user.id);
+    }),
+
+    getById: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .query(async ({ input }) => {
+        return await db.getReceiptById(input.id);
+      }),
+
+    upload: protectedProcedure
+      .input(z.object({
+        fileName: z.string(),
+        fileData: z.string(), // base64 encoded
+        mimeType: z.string(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        // Upload to S3
+        const fileBuffer = Buffer.from(input.fileData, 'base64');
+        const fileKey = `receipts/${ctx.user.id}/${nanoid()}-${input.fileName}`;
+        const { url } = await storagePut(fileKey, fileBuffer, input.mimeType);
+
+        // Create receipt record
+        const result = await db.createReceipt({
+          userId: ctx.user.id,
+          imageUrl: url,
+          imageKey: fileKey,
+          fileName: input.fileName,
+          status: "pending",
+        });
+
+        const receiptId = Number((result as any).insertId);
+
+        // Perform OCR using LLM Vision
+        try {
+          const ocrResult = await invokeLLM({
+            messages: [
+              {
+                role: "system",
+                content: "あなたは領収書を解析する専門家です。領収書画像から日付、金額、取引先、摘要を抽出してください。JSONフォーマットで返してください。"
+              },
+              {
+                role: "user",
+                content: [
+                  {
+                    type: "text",
+                    text: "この領収書から以下の情報を抽出してください：\n1. 日付（YYYY-MM-DD形式）\n2. 金額（数値のみ）\n3. 取引先名\n4. 摘要・商品名"
+                  },
+                  {
+                    type: "image_url",
+                    image_url: {
+                      url: url,
+                      detail: "high"
+                    }
+                  }
+                ]
+              }
+            ],
+            response_format: {
+              type: "json_schema",
+              json_schema: {
+                name: "receipt_ocr",
+                strict: true,
+                schema: {
+                  type: "object",
+                  properties: {
+                    date: { type: "string", description: "領収書の日付 (YYYY-MM-DD)" },
+                    amount: { type: "number", description: "金額" },
+                    vendor: { type: "string", description: "取引先名" },
+                    description: { type: "string", description: "摘要・商品名" },
+                  },
+                  required: ["date", "amount", "vendor", "description"],
+                  additionalProperties: false,
+                },
+              },
+            },
+          });
+
+          const messageContent = ocrResult.choices[0]?.message?.content;
+          const contentText = typeof messageContent === 'string' ? messageContent : JSON.stringify(messageContent);
+          const ocrData = JSON.parse(contentText || "{}");
+
+          // Update receipt with OCR data
+          await db.updateReceipt(receiptId, {
+            ocrDate: new Date(ocrData.date),
+            ocrAmount: ocrData.amount.toString(),
+            ocrVendor: ocrData.vendor,
+            ocrDescription: ocrData.description,
+            ocrRawData: JSON.stringify(ocrData),
+          });
+
+          return { 
+            success: true, 
+            receiptId,
+            ocrData 
+          };
+        } catch (error) {
+          console.error("OCR failed:", error);
+          return { 
+            success: true, 
+            receiptId,
+            ocrData: null,
+            error: "OCR処理に失敗しました" 
+          };
+        }
+      }),
+
+    updateStatus: protectedProcedure
+      .input(z.object({
+        id: z.number(),
+        status: z.enum(["pending", "confirmed", "rejected"]),
+        journalEntryId: z.number().optional(),
+      }))
+      .mutation(async ({ input }) => {
+        await db.updateReceipt(input.id, {
+          status: input.status,
+          journalEntryId: input.journalEntryId,
+        });
+        return { success: true };
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ input }) => {
+        await db.deleteReceipt(input.id);
+        return { success: true };
+      }),
+  }),
+
+  // ========== Journal Entries Router ==========
+  journalEntries: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      return await db.getJournalEntriesByUser(ctx.user.id);
+    }),
+
+    recent: protectedProcedure
+      .input(z.object({ limit: z.number().default(10) }))
+      .query(async ({ ctx, input }) => {
+        return await db.getRecentJournalEntries(ctx.user.id, input.limit);
+      }),
+
+    getById: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .query(async ({ input }) => {
+        return await db.getJournalEntryById(input.id);
+      }),
+
+    getByDateRange: protectedProcedure
+      .input(z.object({
+        startDate: z.date(),
+        endDate: z.date(),
+      }))
+      .query(async ({ ctx, input }) => {
+        return await db.getJournalEntriesByDateRange(ctx.user.id, input.startDate, input.endDate);
+      }),
+
+    getByFiscalYear: protectedProcedure
+      .input(z.object({ fiscalYear: z.number() }))
+      .query(async ({ ctx, input }) => {
+        return await db.getJournalEntriesByFiscalYear(ctx.user.id, input.fiscalYear);
+      }),
+
+    create: protectedProcedure
+      .input(z.object({
+        entryDate: z.date(),
+        description: z.string(),
+        debitAccountId: z.number(),
+        debitAmount: z.number(),
+        creditAccountId: z.number(),
+        creditAmount: z.number(),
+        vendor: z.string().optional(),
+        fiscalYear: z.number(),
+        receiptId: z.number().optional(),
+        isAutoGenerated: z.boolean().default(false),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        await db.createJournalEntry({
+          ...input,
+          userId: ctx.user.id,
+          debitAmount: input.debitAmount.toString(),
+          creditAmount: input.creditAmount.toString(),
+        });
+        return { success: true };
+      }),
+
+    update: protectedProcedure
+      .input(z.object({
+        id: z.number(),
+        entryDate: z.date().optional(),
+        description: z.string().optional(),
+        debitAccountId: z.number().optional(),
+        debitAmount: z.number().optional(),
+        creditAccountId: z.number().optional(),
+        creditAmount: z.number().optional(),
+        vendor: z.string().optional(),
+        fiscalYear: z.number().optional(),
+      }))
+      .mutation(async ({ input }) => {
+        const { id, debitAmount, creditAmount, ...rest } = input;
+        const updates: any = { ...rest };
+        if (debitAmount !== undefined) updates.debitAmount = debitAmount.toString();
+        if (creditAmount !== undefined) updates.creditAmount = creditAmount.toString();
+        
+        await db.updateJournalEntry(id, updates);
+        return { success: true };
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ input }) => {
+        await db.deleteJournalEntry(input.id);
+        return { success: true };
+      }),
+
+    // 自動仕訳生成（領収書データから）
+    generateFromReceipt: protectedProcedure
+      .input(z.object({
+        receiptId: z.number(),
+        debitAccountId: z.number(),
+        creditAccountId: z.number(),
+        fiscalYear: z.number(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const receipt = await db.getReceiptById(input.receiptId);
+        if (!receipt) {
+          throw new Error("Receipt not found");
+        }
+
+        const amount = parseFloat(receipt.ocrAmount || "0");
+
+        const result = await db.createJournalEntry({
+          userId: ctx.user.id,
+          entryDate: receipt.ocrDate || new Date(),
+          description: receipt.ocrDescription || "領収書からの自動仕訳",
+          debitAccountId: input.debitAccountId,
+          debitAmount: amount.toString(),
+          creditAccountId: input.creditAccountId,
+          creditAmount: amount.toString(),
+          vendor: receipt.ocrVendor || undefined,
+          fiscalYear: input.fiscalYear,
+          receiptId: input.receiptId,
+          isAutoGenerated: true,
+        });
+
+        const journalEntryId = Number((result as any).insertId);
+
+        // Update receipt status
+        await db.updateReceipt(input.receiptId, {
+          status: "confirmed",
+          journalEntryId,
+        });
+
+        return { success: true, journalEntryId };
+      }),
+  }),
+
+  // ========== Dashboard Router ==========
+  dashboard: router({
+    stats: protectedProcedure.query(async ({ ctx }) => {
+      const pendingCount = await db.getPendingReceiptsCount(ctx.user.id);
+      const recentEntries = await db.getRecentJournalEntries(ctx.user.id, 5);
+      
+      return {
+        pendingReceiptsCount: pendingCount,
+        recentEntries,
+      };
+    }),
+
+    monthlyStats: protectedProcedure
+      .input(z.object({
+        year: z.number(),
+        month: z.number(),
+      }))
+      .query(async ({ ctx, input }) => {
+        const startDate = new Date(input.year, input.month - 1, 1);
+        const endDate = new Date(input.year, input.month, 0, 23, 59, 59);
+        
+        const entries = await db.getJournalEntriesByDateRange(ctx.user.id, startDate, endDate);
+        
+        let totalRevenue = 0;
+        let totalExpense = 0;
+
+        for (const entry of entries) {
+          const debitAccount = await db.getAccountCategoryById(entry.debitAccountId);
+          const creditAccount = await db.getAccountCategoryById(entry.creditAccountId);
+          
+          const amount = parseFloat(entry.debitAmount);
+
+          if (debitAccount?.type === "revenue") {
+            totalRevenue += amount;
+          } else if (debitAccount?.type === "expense") {
+            totalExpense += amount;
+          }
+
+          if (creditAccount?.type === "revenue") {
+            totalRevenue += amount;
+          } else if (creditAccount?.type === "expense") {
+            totalExpense += amount;
+          }
+        }
+
+        return {
+          totalRevenue,
+          totalExpense,
+          netIncome: totalRevenue - totalExpense,
+          entryCount: entries.length,
+        };
+      }),
+  }),
 });
 
 export type AppRouter = typeof appRouter;
