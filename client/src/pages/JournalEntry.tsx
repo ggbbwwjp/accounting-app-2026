@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { AccountCombobox } from "@/components/AccountCombobox";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { CalendarIcon, Save } from "lucide-react";
@@ -161,18 +162,12 @@ export default function JournalEntry() {
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="debitAccount">勘定科目 *</Label>
-                  <Select value={debitAccountId} onValueChange={setDebitAccountId} required>
-                    <SelectTrigger id="debitAccount">
-                      <SelectValue placeholder="勘定科目を選択" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {accounts?.map((account) => (
-                        <SelectItem key={account.id} value={account.id.toString()}>
-                          {account.code} - {account.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <AccountCombobox
+                    accounts={accounts || []}
+                    value={debitAccountId}
+                    onValueChange={setDebitAccountId}
+                    placeholder="勘定科目を選択"
+                  />
                 </div>
 
                 <div className="space-y-2">
@@ -199,18 +194,12 @@ export default function JournalEntry() {
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="creditAccount">勘定科目 *</Label>
-                  <Select value={creditAccountId} onValueChange={setCreditAccountId} required>
-                    <SelectTrigger id="creditAccount">
-                      <SelectValue placeholder="勘定科目を選択" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {accounts?.map((account) => (
-                        <SelectItem key={account.id} value={account.id.toString()}>
-                          {account.code} - {account.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <AccountCombobox
+                    accounts={accounts || []}
+                    value={creditAccountId}
+                    onValueChange={setCreditAccountId}
+                    placeholder="勘定科目を選択"
+                  />
                 </div>
 
                 <div className="space-y-2">

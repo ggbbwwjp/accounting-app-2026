@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { AccountCombobox } from "@/components/AccountCombobox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CheckCircle2, XCircle, Loader2, Image as ImageIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -230,18 +231,12 @@ export default function ReceiptConfirm() {
                       </span>
                     )}
                   </div>
-                  <Select value={debitAccountId} onValueChange={setDebitAccountId}>
-                    <SelectTrigger id="debitAccount">
-                      <SelectValue placeholder="勘定科目を選択" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {accounts?.map((account) => (
-                        <SelectItem key={account.id} value={account.id.toString()}>
-                          {account.code} - {account.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <AccountCombobox
+                    accounts={accounts || []}
+                    value={debitAccountId}
+                    onValueChange={setDebitAccountId}
+                    placeholder="勘定科目を選択"
+                  />
                 </div>
 
                 <div className="space-y-2">
@@ -253,18 +248,12 @@ export default function ReceiptConfirm() {
                       </span>
                     )}
                   </div>
-                  <Select value={creditAccountId} onValueChange={setCreditAccountId}>
-                    <SelectTrigger id="creditAccount">
-                      <SelectValue placeholder="勘定科目を選択" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {accounts?.map((account) => (
-                        <SelectItem key={account.id} value={account.id.toString()}>
-                          {account.code} - {account.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <AccountCombobox
+                    accounts={accounts || []}
+                    value={creditAccountId}
+                    onValueChange={setCreditAccountId}
+                    placeholder="勘定科目を選択"
+                  />
                 </div>
 
                 <div className="space-y-2">

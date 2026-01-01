@@ -1,0 +1,9 @@
+{
+  "query": "INSERT INTO account_categories (code, name, type, subType, isDebitNormal, isSystem, userId) VALUES \n('5080', '交際費', 'expense', '販売費及び一般管理費', true, true, 1),\n('5090', '福利厚生費', 'expense', '販売費及び一般管理費', true, true, 1);",
+  "command": "mysql --batch --raw --column-names --default-character-set=utf8mb4 --host gateway03.us-east-1.prod.aws.tidbcloud.com --port 4000 --user 2YjqLPHoPCXMVz7.f812e16f4b05 --database eJGxyU9mUmfA4TXbsjrMHw --execute INSERT INTO account_categories (code, name, type, subType, isDebitNormal, isSystem, userId) VALUES \n('5080', '交際費', 'expense', '販売費及び一般管理費', true, true, 1),\n('5090', '福利厚生費', 'expense', '販売費及び一般管理費', true, true, 1);",
+  "rows": [],
+  "messages": [],
+  "stdout": "",
+  "stderr": "",
+  "execution_time_ms": 1585
+}
