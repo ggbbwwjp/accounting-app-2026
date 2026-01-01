@@ -163,7 +163,17 @@ export async function updateReceipt(id: number, updates: Partial<InsertReceipt>)
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   
-  return await db.update(receipts).set(updates).where(eq(receipts.id, id));
+  // Validate id is a valid number
+  if (isNaN(id) || !isFinite(id)) {
+    throw new Error(`Invalid receipt id: ${id}`);
+  }
+  
+  // Filter out undefined values from updates
+  const cleanUpdates = Object.fromEntries(
+    Object.entries(updates).filter(([_, v]) => v !== undefined)
+  );
+  
+  return await db.update(receipts).set(cleanUpdates).where(eq(receipts.id, id));
 }
 
 export async function deleteReceipt(id: number) {
