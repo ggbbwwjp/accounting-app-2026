@@ -52,6 +52,20 @@ export default function ReceiptConfirm() {
 
   const handleConfirm = (receipt: any) => {
     setSelectedReceipt(receipt);
+    
+    // Set suggested accounts if available
+    if (receipt.suggestedDebitAccountId) {
+      setDebitAccountId(receipt.suggestedDebitAccountId.toString());
+    } else {
+      setDebitAccountId("");
+    }
+    
+    if (receipt.suggestedCreditAccountId) {
+      setCreditAccountId(receipt.suggestedCreditAccountId.toString());
+    } else {
+      setCreditAccountId("");
+    }
+    
     setDialogOpen(true);
   };
 
@@ -208,7 +222,14 @@ export default function ReceiptConfirm() {
               {/* Account Selection */}
               <div className="space-y-4">
                 <div className="space-y-2">
-                  <Label htmlFor="debitAccount">借方勘定科目</Label>
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="debitAccount">借方勘定科目</Label>
+                    {selectedReceipt?.suggestedDebitAccountId && (
+                      <span className="text-xs text-muted-foreground bg-accent/20 px-2 py-1 rounded">
+                        AI推奨
+                      </span>
+                    )}
+                  </div>
                   <Select value={debitAccountId} onValueChange={setDebitAccountId}>
                     <SelectTrigger id="debitAccount">
                       <SelectValue placeholder="勘定科目を選択" />
@@ -224,7 +245,14 @@ export default function ReceiptConfirm() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="creditAccount">貸方勘定科目</Label>
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="creditAccount">貸方勘定科目</Label>
+                    {selectedReceipt?.suggestedCreditAccountId && (
+                      <span className="text-xs text-muted-foreground bg-accent/20 px-2 py-1 rounded">
+                        AI推奨
+                      </span>
+                    )}
+                  </div>
                   <Select value={creditAccountId} onValueChange={setCreditAccountId}>
                     <SelectTrigger id="creditAccount">
                       <SelectValue placeholder="勘定科目を選択" />

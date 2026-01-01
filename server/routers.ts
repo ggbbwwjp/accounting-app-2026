@@ -112,7 +112,13 @@ export const appRouter = router({
           status: "pending",
         });
 
-        const insertIdValue = (result as any).insertId;
+        // Drizzle returns [ResultSetHeader, undefined]
+        const resultHeader = Array.isArray(result) ? result[0] : result;
+        const insertIdValue = resultHeader?.insertId;
+        
+        console.log("[Receipt] Insert result:", result);
+        console.log("[Receipt] Insert ID:", insertIdValue);
+        
         if (!insertIdValue) {
           throw new Error("Failed to create receipt record");
         }
@@ -120,18 +126,20 @@ export const appRouter = router({
 
         // Perform OCR using LLM Vision
         try {
+          console.log("[OCR] Starting OCR for receipt:", receiptId, "Image URL:", url);
+          
           const ocrResult = await invokeLLM({
             messages: [
               {
                 role: "system",
-                content: "あなたは領収書を解析する専門家です。領収書画像から日付、金額、取引先、摘要を抽出してください。JSONフォーマットで返してください。"
+                content: "あなたは日本語の領収書・レシートを正確に読み取る専門家です。画像から以下の情報を抽出してください：\n1. 日付: 領収書に記載されている日付（年月日）\n2. 金額: 合計金額（税込）の数値\n3. 取引先: 店舗名・会社名\n4. 摘要: 購入した商品やサービスの内容\n\n画像が不鮮明な場合や情報が読み取れない場合は、読み取れる範囲で可能な限り情報を抽出してください。"
               },
               {
                 role: "user",
                 content: [
                   {
                     type: "text",
-                    text: "この領収書から以下の情報を抽出してください：\n1. 日付（YYYY-MM-DD形式）\n2. 金額（数値のみ）\n3. 取引先名\n4. 摘要・商品名"
+                    text: "この領収書画像から情報を抽出してください。日付はYYYY-MM-DD形式、金額は数値のみで返してください。"
                   },
                   {
                     type: "image_url",
@@ -163,22 +171,94 @@ export const appRouter = router({
             },
           });
 
+          console.log("[OCR] Raw result:", JSON.stringify(ocrResult, null, 2));
+          
           const messageContent = ocrResult.choices[0]?.message?.content;
+          console.log("[OCR] Message content:", messageContent);
+          
           const contentText = typeof messageContent === 'string' ? messageContent : JSON.stringify(messageContent);
           const ocrData = JSON.parse(contentText || "{}");
+          
+          console.log("[OCR] Parsed data:", ocrData);
 
           // Validate OCR data
           if (!ocrData.date || !ocrData.amount || !ocrData.vendor || !ocrData.description) {
+            console.error("[OCR] Incomplete data:", {
+              hasDate: !!ocrData.date,
+              hasAmount: !!ocrData.amount,
+              hasVendor: !!ocrData.vendor,
+              hasDescription: !!ocrData.description,
+              data: ocrData
+            });
             throw new Error("OCR data is incomplete");
           }
+          
+          console.log("[OCR] Validation passed, updating receipt...");
 
-          // Update receipt with OCR data
+          // Suggest account categories based on description
+          let suggestedDebitAccountId: number | undefined;
+          let suggestedCreditAccountId: number | undefined;
+
+          try {
+            const accounts = await db.getAllAccountCategories();
+            const accountList = accounts.map(a => `ID:${a.id} - ${a.code} ${a.name} (${a.type})`);
+            
+            console.log("[OCR] Suggesting accounts for:", ocrData.description);
+            
+            const suggestionResult = await invokeLLM({
+              messages: [
+                {
+                  role: "system",
+                  content: `あなたは日本の会計の専門家です。領収書の摘要から適切な勘定科目を推測してください。\n\n利用可能な勘定科目:\n${accountList.join('\n')}\n\n一般的な仕訳ルール:\n- 経費支払い: 借方=費用科目、貸方=現金または普通預金\n- 商品購入: 借方=仕入高または商品、貸方=現金または買掛金\n- 売上: 借方=現金または売掛金、貸方=売上高\n- 備品購入: 借方=備品、貸方=現金`
+                },
+                {
+                  role: "user",
+                  content: `以下の領収書情報から適切な勘定科目を推測してください：\n取引先: ${ocrData.vendor}\n摘要: ${ocrData.description}\n金額: ${ocrData.amount}円`
+                }
+              ],
+              response_format: {
+                type: "json_schema",
+                json_schema: {
+                  name: "account_suggestion",
+                  strict: true,
+                  schema: {
+                    type: "object",
+                    properties: {
+                      debitAccountId: { type: "number", description: "借方勘定科目ID" },
+                      creditAccountId: { type: "number", description: "貸方勘定科目ID" },
+                      reasoning: { type: "string", description: "推測の理由" },
+                    },
+                    required: ["debitAccountId", "creditAccountId", "reasoning"],
+                    additionalProperties: false,
+                  },
+                },
+              },
+            });
+
+            const suggestionContent = suggestionResult.choices[0]?.message?.content;
+            const suggestionText = typeof suggestionContent === 'string' ? suggestionContent : JSON.stringify(suggestionContent);
+            const suggestion = JSON.parse(suggestionText || "{}");
+            
+            console.log("[OCR] Account suggestion:", suggestion);
+            
+            if (suggestion.debitAccountId && suggestion.creditAccountId) {
+              suggestedDebitAccountId = suggestion.debitAccountId;
+              suggestedCreditAccountId = suggestion.creditAccountId;
+            }
+          } catch (error) {
+            console.error("[OCR] Account suggestion failed:", error);
+            // Continue without suggestions
+          }
+
+          // Update receipt with OCR data and suggestions
           await db.updateReceipt(receiptId, {
             ocrDate: new Date(ocrData.date),
             ocrAmount: ocrData.amount.toString(),
             ocrVendor: ocrData.vendor,
             ocrDescription: ocrData.description,
             ocrRawData: JSON.stringify(ocrData),
+            suggestedDebitAccountId,
+            suggestedCreditAccountId,
           });
 
           return { 
@@ -187,12 +267,15 @@ export const appRouter = router({
             ocrData 
           };
         } catch (error) {
-          console.error("OCR failed:", error);
+          console.error("[OCR] Failed with error:", error);
+          console.error("[OCR] Error stack:", error instanceof Error ? error.stack : 'No stack trace');
+          
+          // Still return success but with null OCR data
           return { 
             success: true, 
             receiptId,
             ocrData: null,
-            error: "OCR処理に失敗しました" 
+            error: error instanceof Error ? error.message : "OCR処理に失敗しました" 
           };
         }
       }),
@@ -334,8 +417,13 @@ export const appRouter = router({
           isAutoGenerated: true,
         });
 
-        const insertId = (result as any).insertId;
+        // Drizzle returns [ResultSetHeader, undefined]
+        const resultHeader = Array.isArray(result) ? result[0] : result;
+        const insertId = resultHeader?.insertId;
         const journalEntryId = insertId ? Number(insertId) : undefined;
+        
+        console.log("[JournalEntry] Insert result:", result);
+        console.log("[JournalEntry] Insert ID:", insertId);
 
         // Update receipt status
         await db.updateReceipt(input.receiptId, {

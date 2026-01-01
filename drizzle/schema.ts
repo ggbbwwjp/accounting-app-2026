@@ -62,6 +62,10 @@ export const receipts = mysqlTable("receipts", {
   // 関連仕訳ID（確認後に紐付け）
   journalEntryId: int("journalEntryId"),
   
+  // AI推奨勘定科目
+  suggestedDebitAccountId: int("suggestedDebitAccountId"),
+  suggestedCreditAccountId: int("suggestedCreditAccountId"),
+  
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
